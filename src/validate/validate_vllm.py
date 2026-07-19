@@ -49,7 +49,9 @@ API_MAX_RETRIES = 2
 API_REQUEST_TIMEOUT = 600.0
 
 ORACLE_MODE = False  # gold QIDs/PIDs only (Phase 1 ceiling)
-USE_ORACLE_LINKS = config.USE_ORACLE_LINKS
+# Eval defaults off — do not inherit config.USE_ORACLE_LINKS (training default).
+# Opt in with --oracle / --oracle-links; --no-oracle-links forces False.
+USE_ORACLE_LINKS = False
 
 
 class VLLMApiError(Exception):
@@ -153,8 +155,8 @@ def retrieve_context(question, item, schema_chunks, chunk_map, rag_manager):
                 chunks.append(c)
                 seen.add(c["content"])
 
-    if not chunks and (gold_props or gold_ents):
-        # Fallback textual stub when chunk files lack metadata
+    if not chunks and (gold_props or gold_ents) and (ORACLE_MODE or USE_ORACLE_LINKS):
+        # Fallback textual stub when chunk files lack metadata (oracle paths only)
         return (
             f"Entities: {', '.join(gold_ents)}\n"
             f"Properties: {', '.join(gold_props)}"

@@ -8,12 +8,14 @@ After Phase 1 establishes the oracle-linking ceiling:
 4. In `config.py` set:
    - `BYPASS_EMBEDDING_ONLY = False`
    - Keep `USE_ORACLE_LINKS = True` for **training** (hybrid oracle injection in `finetune_rag.py`)
-5. Clear cached dataset: `CLEAR_CACHE=1 python run_project.py 8`
-6. For **eval**, run without `--oracle` and preferably with `--no-oracle-links` so only retrieved candidates are shown:
+5. Retrain LLM: `python run_project.py 8`
+   - Train-dataset cache is fingerprinted (`BYPASS_EMBEDDING_ONLY`, `USE_ORACLE_LINKS`, RAG top-k, chunks file). Switching Phase 1 → Phase 2 auto-invalidates the old oracle-only cache (new `cached_rag_dataset_*_<fp>` dir + `.cache_meta.json` sidecar).
+   - Optional force wipe: `CLEAR_CACHE=1 python run_project.py 8`
+6. For **eval**, retrieval-only is the default: `USE_ORACLE_LINKS` starts `False` in `validate_vllm.py` and does **not** inherit the training default from `config.py`. Do **not** pass `--oracle` or `--oracle-links` (those opt gold links back in). `--no-oracle-links` is optional and only needed to force-off if you also passed an oracle flag:
 
 ```bash
 ./serve_vllm.sh
-python run_project.py 10 -- --no-oracle-links --num-votes 10
+python run_project.py 10 -- --num-votes 10
 ```
 
 Compare execution accuracy to the Phase 1 `--oracle` ceiling.

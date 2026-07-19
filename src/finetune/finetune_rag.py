@@ -21,6 +21,7 @@ else:
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig
     from peft import get_peft_model, LoraConfig
 
+import hashlib
 import json
 import random
 import shutil
@@ -93,38 +94,145 @@ Question:
     return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
 
 
+def _resolve_chunks_path():
+    chunks_path = os.path.join(global_rag_components_path, "schema_chunks.json")
+    if not os.path.exists(chunks_path):
+        chunks_path = config.PATHS["chunks_file"]
+    return chunks_path
+
+
+def _chunks_file_fingerprint(chunks_path):
+    """Stable short fingerprint of the chunks file used for RAG prompts."""
+    if not os.path.exists(chunks_path):
+        return "missing"
+    st = os.stat(chunks_path)
+    size = st.st_size
+    # Prefer hashing the sorted chunk_id list (content identity without full re-read cost
+    # on huge files). Fall back to sha256(first 1MB) + size + mtime.
+    max_json_bytes = 50 * 1024 * 1024
+    h = hashlib.sha256()
+    if size <= max_json_bytes:
+        try:
+            with open(chunks_path, "r", encoding="utf-8") as f:
+                chunks = json.load(f)
+            ids = sorted(
+                str(c.get("chunk_id") or c.get("table_name") or "") for c in chunks
+            )
+            h.update("\n".join(ids).encode("utf-8"))
+            h.update(f"\ncount={len(ids)}".encode("utf-8"))
+            return h.hexdigest()[:12]
+        except Exception:
+            pass
+    with open(chunks_path, "rb") as f:
+        h.update(f.read(1024 * 1024))
+    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
+    h.update(f"|{size}|{mtime_ns}".encode("utf-8"))
+    return h.hexdigest()[:12]
+
+
+def _dataset_cache_meta():
+    """Inputs that affect prepared train prompts — used to fingerprint the cache."""
+    chunks_path = _resolve_chunks_path()
+    return {
+        "bypass_embedding_only": bool(BYPASS_EMBEDDING_ONLY),
+        "use_oracle_links": bool(config.USE_ORACLE_LINKS),
+        "top_k": config.RAG_PARAMS.get("top_k"),
+        "top_k_properties": config.RAG_PARAMS.get("top_k_properties"),
+        "top_k_entities": config.RAG_PARAMS.get("top_k_entities"),
+        "chunks_path": os.path.abspath(chunks_path),
+        "chunks_fp": _chunks_file_fingerprint(chunks_path),
+    }
+
+
+def _dataset_cache_fingerprint(meta=None):
+    meta = meta if meta is not None else _dataset_cache_meta()
+    # Exclude absolute path from the hash so relocating the repo doesn't bust cache;
+    # chunks_fp already captures file identity.
+    hash_payload = {k: v for k, v in meta.items() if k != "chunks_path"}
+    raw = json.dumps(hash_payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _cache_meta_path(cache_dir):
+    # Sidecar next to the HF dataset directory (not inside it).
+    return f"{cache_dir}.cache_meta.json"
+
+
+def _remove_dataset_cache(cache_dir):
+    if os.path.exists(cache_dir):
+        shutil.rmtree(cache_dir)
+    meta_path = _cache_meta_path(cache_dir)
+    if os.path.exists(meta_path):
+        os.remove(meta_path)
+
+
+def _cache_meta_matches(cache_dir, expected_meta, expected_fp):
+    meta_path = _cache_meta_path(cache_dir)
+    if not os.path.exists(meta_path):
+        print(f"Cache meta missing at '{meta_path}'; refusing stale cache.")
+        return False
+    try:
+        with open(meta_path, "r", encoding="utf-8") as f:
+            stored = json.load(f)
+    except Exception as e:
+        print(f"Cache meta unreadable ({e}); refusing cache.")
+        return False
+    stored_fp = stored.get("fingerprint")
+    stored_meta = stored.get("meta") or {}
+    expected_cmp = {k: v for k, v in expected_meta.items() if k != "chunks_path"}
+    stored_cmp = {k: v for k, v in stored_meta.items() if k != "chunks_path"}
+    if stored_fp != expected_fp or stored_cmp != expected_cmp:
+        print(
+            "Cache fingerprint mismatch — regenerating dataset.\n"
+            f"  cached:    fp={stored_fp} meta={stored_cmp}\n"
+            f"  expected:  fp={expected_fp} meta={expected_cmp}"
+        )
+        return False
+    return True
+
+
 def prepare_dataset(data_path, tokenizer, test_size=0.05):
-    cache_dir = (
+    base_dir = (
         config.PATHS["cached_rag_dataset_test"] if TEST_MODE else config.PATHS["cached_rag_dataset"]
     )
+    cache_meta = _dataset_cache_meta()
+    cache_fp = _dataset_cache_fingerprint(cache_meta)
+    cache_dir = f"{base_dir}_{cache_fp}"
+    print(f"Dataset cache fingerprint: {cache_fp} ({cache_meta})")
 
     if os.environ.get("CLEAR_CACHE", "0").lower() in ("1", "true", "yes"):
-        if os.path.exists(cache_dir):
-            print(f"CLEAR_CACHE set — deleting '{cache_dir}'...")
-            shutil.rmtree(cache_dir)
+        if os.path.exists(cache_dir) or os.path.exists(_cache_meta_path(cache_dir)):
+            print(f"CLEAR_CACHE set — deleting '{cache_dir}' (+ sidecar meta)...")
+            _remove_dataset_cache(cache_dir)
 
     if os.path.exists(cache_dir):
-        print(f"Loading cached dataset from '{cache_dir}'...")
-        try:
-            dataset_dict = load_from_disk(cache_dir)
-            print(
-                f"Loaded {len(dataset_dict['train'])} train / "
-                f"{len(dataset_dict['test'])} eval samples."
-            )
-            return dataset_dict["train"], dataset_dict["test"]
-        except Exception as e:
-            print(f"Cache load failed ({e}); regenerating...")
+        if not _cache_meta_matches(cache_dir, cache_meta, cache_fp):
+            print(f"Deleting mismatched cache '{cache_dir}'...")
+            _remove_dataset_cache(cache_dir)
+        else:
+            print(f"Loading cached dataset from '{cache_dir}'...")
+            try:
+                dataset_dict = load_from_disk(cache_dir)
+                print(
+                    f"Loaded {len(dataset_dict['train'])} train / "
+                    f"{len(dataset_dict['test'])} eval samples."
+                )
+                return dataset_dict["train"], dataset_dict["test"]
+            except Exception as e:
+                print(f"Cache load failed ({e}); regenerating...")
+                _remove_dataset_cache(cache_dir)
 
     train_dataset, eval_dataset = _generate_rag_dataset(data_path, tokenizer, test_size)
     print(f"Saving dataset to '{cache_dir}'...")
     DatasetDict({"train": train_dataset, "test": eval_dataset}).save_to_disk(cache_dir)
+    with open(_cache_meta_path(cache_dir), "w", encoding="utf-8") as f:
+        json.dump({"fingerprint": cache_fp, "meta": cache_meta}, f, indent=2, sort_keys=True)
+        f.write("\n")
     return train_dataset, eval_dataset
 
 
 def _load_chunks():
-    chunks_path = os.path.join(global_rag_components_path, "schema_chunks.json")
-    if not os.path.exists(chunks_path):
-        chunks_path = config.PATHS["chunks_file"]
+    chunks_path = _resolve_chunks_path()
     with open(chunks_path, "r", encoding="utf-8") as f:
         chunks = json.load(f)
     chunk_map = {}

@@ -198,8 +198,8 @@ if USE_UNSLOTH:
             params["peft"]["lora_dropout"] = 0
 
 # --- Phase 1 oracle linking ---
-# When True, gold QIDs/PIDs parsed from sparql_wikidata are injected into prompts
-# (training always; eval when ORACLE_MODE / USE_ORACLE_LINKS).
+# Training only: inject gold QIDs/PIDs into prompts. Leave True for Phase 1/2.
+# Eval ignores this — use --oracle / --oracle-links in validate_vllm.py.
 USE_ORACLE_LINKS = True
 
 # Also train on paraphrased_question as data augmentation

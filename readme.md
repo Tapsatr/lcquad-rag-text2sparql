@@ -62,7 +62,7 @@ Single source of truth: [`config.py`](config.py)
 |-----|------|
 | `MODELS` | LLM, embedding, reranker |
 | `PATHS` | LC-QuAD JSON, chunks, adapters, eval CSV |
-| `USE_ORACLE_LINKS` | Training: inject gold QIDs/PIDs. Eval: off by default; pass `--oracle` / `--oracle-links` |
+| `USE_ORACLE_LINKS` | Training only — leave `True`. Eval ignores this; use `--oracle` / `--oracle-links` |
 | `BYPASS_EMBEDDING_ONLY` | Phase 1 skip FAISS |
 | `SPARQL_EXECUTOR` | `qlever` (primary) / `wdqs` (smoke) |
 | `RAG_PARAMS` | `top_k_properties`, `top_k_entities` |

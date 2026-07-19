@@ -83,7 +83,7 @@ python scripts/run_phase1.py --up-to eval --skip-reranker --i-approve-gpu
 
 | Flag | Phase 1 value | Meaning |
 |------|---------------|---------|
-| `USE_ORACLE_LINKS` | `True` | Inject gold QIDs/PIDs |
+| `USE_ORACLE_LINKS` | `True` | Training gold injection (leave True; eval uses `--oracle`) |
 | `BYPASS_EMBEDDING_ONLY` | `True` | Skip FAISS |
 | `SPARQL_EXECUTOR` | `qlever` | Self-hosted endpoint |
 | `USE_PARAPHRASE_AUGMENTATION` | `False` | Optional |

@@ -30,23 +30,23 @@ fit; truthy is the only option on this PVC.
 ## Steps
 
 ```bash
-# 0) Infra
-./scripts/serve_qlever.sh          # or use existing QLever
+# 0) Infra — OpenShift: sidecar + index (see docs/qlever_setup.md).
+#    Host Docker only: ./scripts/serve_qlever.sh
 export SPARQL_EXECUTOR=qlever
 export QLEVER_ENDPOINT=http://localhost:7019
 python run_project.py 20           # smoke-test executor
 
-# 1) Data
+# 1) Data (needs HF Hub + Wikidata API; no SPARQL required)
 python run_project.py 1            # download LC-QuAD + parse gold links
 python run_project.py 2            # Wikidata property/entity chunks (API)
 
 # 2) Retrieval models (optional in Phase 1 — oracle does not need them)
 # python run_project.py 6          # finetune reranker + sync chunks
 
-# 3) LLM train  *** requires GPU approval ***
-python run_project.py 8
+# 3) LLM train  *** expensive GPU ***
+python run_project.py 8            # no approval gate here; use orchestrator if you want one
 
-# 4) Serve + eval  *** requires GPU approval ***
+# 4) Serve + eval  *** expensive GPU; start vLLM yourself ***
 ./serve_vllm.sh                    # wait until /v1/models is ready
 python run_project.py 10 -- --oracle --num-votes 10
 # or: python run_project.py 10 -- --oracle --stop-vllm-on-exit
@@ -66,11 +66,17 @@ RUN_OPTION=2 python run_project.py
 
 ## Orchestrator script
 
+Stages: `executor_smoke` → `download` → `chunks` → `reranker` → `train` → `eval`.  
+Default `--up-to chunks` still runs smoke first; use `--skip-smoke` for data-only.  
+Reranker is optional for Phase 1 oracle — pass `--skip-reranker`.  
+GPU stages require `--i-approve-gpu`. Eval does **not** start vLLM; run `./serve_vllm.sh` first.
+
 ```bash
-python scripts/run_phase1.py --dry-run          # print plan only
-python scripts/run_phase1.py --up-to data       # download + chunks only (safe)
-python scripts/run_phase1.py --up-to train      # includes GPU train — needs approval
-python scripts/run_phase1.py --up-to eval       # full ceiling run — needs approval
+python scripts/run_phase1.py --dry-run
+python scripts/run_phase1.py --up-to chunks --skip-smoke
+python scripts/run_phase1.py --up-to train --skip-reranker --i-approve-gpu
+./serve_vllm.sh
+python scripts/run_phase1.py --up-to eval --skip-reranker --i-approve-gpu
 ```
 
 ## Config knobs (`config.py`)

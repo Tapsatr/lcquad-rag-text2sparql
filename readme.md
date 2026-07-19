@@ -38,18 +38,20 @@ python run_project.py 1        # download + gold links
 python run_project.py 2        # Wikidata chunks
 python run_project.py 20       # SPARQL executor smoke test
 
-# GPU stages — require explicit approval
+# GPU stages (expensive — approve intentionally; run_project.py does not gate)
 python run_project.py 8        # train LLM
-./serve_vllm.sh
+./serve_vllm.sh                # start vLLM before eval
 python run_project.py 10 -- --oracle
 ```
 
-Phase 1 orchestrator:
+Phase 1 orchestrator (`--i-approve-gpu` required for reranker/train/eval):
 
 ```bash
 python scripts/run_phase1.py --dry-run
-python scripts/run_phase1.py --up-to data
-python scripts/run_phase1.py --up-to eval --i-approve-gpu   # after approval
+python scripts/run_phase1.py --up-to chunks --skip-smoke   # download + chunks (no QLever)
+python scripts/run_phase1.py --up-to train --skip-reranker --i-approve-gpu
+./serve_vllm.sh                                           # start before eval
+python scripts/run_phase1.py --up-to eval --skip-reranker --i-approve-gpu
 ```
 
 ## Config

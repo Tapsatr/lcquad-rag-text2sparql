@@ -2,8 +2,10 @@
 """
 Phase 1 orchestration for FinetuneKGQA.
 
-Safe by default: --dry-run / --up-to data do not touch the GPU.
-Training and full eval require --i-approve-gpu.
+Safe by default: --dry-run / --up-to chunks do not touch the GPU.
+Use --skip-smoke for data-only (no SPARQL endpoint). Use --skip-reranker for
+Phase 1 oracle MVP. Training and full eval require --i-approve-gpu.
+Start ./serve_vllm.sh before --up-to eval (orchestrator does not launch it).
 """
 
 from __future__ import annotations

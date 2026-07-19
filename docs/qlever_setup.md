@@ -43,9 +43,12 @@ Containers in a pod share the network namespace, so the training container still
 reaches it at `http://localhost:7019`, and both containers mount the same
 ReadWriteOnce PVC (no cross-node RWO conflict, because it's one pod).
 
-### 1. Add the sidecar to the `kgqa` deployment (one-time)
+### 1. Sidecar on the `kgqa` deployment
 
-Under `spec.template.spec.containers`, add alongside the existing container:
+The QLever sidecar is already defined in `openshift/deployment.yaml`. Apply that
+manifest (scale `deploy/nl2sql` to 0 first — shared RWO PVC), then continue.
+
+If you ever need to re-add it under `spec.template.spec.containers`:
 
 ```yaml
         - name: qlever
@@ -61,7 +64,6 @@ Under `spec.template.spec.containers`, add alongside the existing container:
 
 The PVC is already declared as the `isilon-storage` volume; do **not** mount it
 at `/qlever` (that would hide the binaries). `oc apply` and let it roll out.
-
 ### 2. Build the truthy index (do this BEFORE downloading/training the LLM)
 
 The sidecar only mounts `/data`, so first stage the Qleverfile onto the shared

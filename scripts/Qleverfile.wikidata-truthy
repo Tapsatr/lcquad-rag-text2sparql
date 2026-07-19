@@ -11,8 +11,8 @@
 #   qlever start             # serves on PORT below
 #
 # SYSTEM = native requires the QLever binaries (IndexBuilderMain, ServerMain)
-# on PATH. See docs/qlever_setup.md for adding them to the pod image (no docker
-# is available inside the OpenShift pod).
+# on PATH. On OpenShift, run these from the QLever *sidecar* container (see
+# docs/qlever_setup.md) — do not copy binaries into the training image.
 
 [data]
 NAME            = wikidata-truthy

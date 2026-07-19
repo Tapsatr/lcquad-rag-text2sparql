@@ -1,0 +1,46 @@
+# Virtual Environment
+venv/
+.venv/
+venv-vllm/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Editor-specific files
+.vscode/
+.idea/
+.cursor/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Environment files
+.env
+*.env
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints
+
+# --- Model training outputs & evaluations ---
+results_*/
+eval_results/
+checkpoints
+evaluation_results*
+rag_components*
+
+# Unified data directory (models, datasets, caches)
+data/
+
+# Generated chunk artifacts (regenerable)
+property_chunks.json
+entity_chunks.json
+wikidata_chunks.json
+
+# Runtime logs
+vllm.log
+validation.log
+*.context.log
+*.failures.log

@@ -1,0 +1,76 @@
+kind: Deployment
+apiVersion: apps/v1
+metadata:
+  name: kgqa
+  namespace: ttr-nlp
+  labels:
+    app: kgqa
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kgqa
+  # Recreate: the RWO PVC can only be mounted by one pod at a time, so the old
+  # pod must terminate (releasing the mount + GPU) before a new one starts.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: kgqa
+      annotations:
+        alpha.image.policy.openshift.io/resolve-names: '*'
+        # Make oc rsh/rsync/cp default to the training container (not qlever),
+        # so sync_to_pod.sh / fetch_eval_from_pod.sh work unchanged.
+        kubectl.kubernetes.io/default-container: container
+    spec:
+      volumes:
+        # Shared with the BIRD project. Only one pod may mount it RW at a time,
+        # so scale deploy/nl2sql to 0 before running this one.
+        - name: isilon-storage
+          persistentVolumeClaim:
+            claimName: bird-model-storage
+      containers:
+        # --- Training / eval container (Unsloth + vLLM + KGQA deps) ---
+        - name: container
+          image: registry.gitlab.tuni.fi/xvtari/ttr-nlp:kgqa
+          imagePullPolicy: Always
+          command: ["sleep", "infinity"]   # manual workflow: oc rsh + run_project.py
+          env:
+            - name: HF_HOME
+              value: /data/.cache/huggingface
+            - name: TORCH_HOME
+              value: /data/.cache/torch
+          resources:
+            limits:
+              nvidia.com/mig-7g.141gb: '1'
+            requests:
+              cpu: 10m
+              memory: 50Mi
+          ports:
+            - containerPort: 8000   # vLLM OpenAI server (serve_vllm.sh)
+              protocol: TCP
+          volumeMounts:
+            - name: isilon-storage
+              mountPath: /data
+        # --- QLever SPARQL endpoint (official image; Ubuntu 24.04) ---
+        # Same pod => shares localhost, so the pipeline reaches it at
+        # http://localhost:7019. Build the index once, then `qlever start`.
+        - name: qlever
+          image: docker.io/adfreiburg/qlever:latest
+          command: ["sleep", "infinity"]   # serve manually; avoid rebuild-on-restart
+          env:
+            - name: PATH
+              value: /qlever:/qlever/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          volumeMounts:
+            - name: isilon-storage
+              mountPath: /data
+      imagePullSecrets:
+        - name: gitlab-registry-secret
+      securityContext:
+        supplementalGroups:
+          - 2015
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 30
+      dnsPolicy: ClusterFirst
+      schedulerName: default-scheduler

@@ -1,0 +1,43 @@
+# Qleverfile for Wikidata *truthy* (LC-QuAD 2.0 evaluation endpoint).
+#
+# Used with the QLever control CLI:  pip install qlever
+# Copy this to the QLever working dir on the pod and drive from there:
+#
+#   mkdir -p /data/qlever && cp scripts/Qleverfile.wikidata-truthy /data/qlever/Qleverfile
+#   cd /data/qlever
+#   qlever get-data          # downloads latest-truthy.nt.gz (~71 GB)
+#   qlever index             # builds the index (~185-200 GB, several hours)
+#   rm -f latest-truthy.nt.gz   # <-- delete the dump immediately after indexing
+#   qlever start             # serves on PORT below
+#
+# SYSTEM = native requires the QLever binaries (IndexBuilderMain, ServerMain)
+# on PATH. See docs/qlever_setup.md for adding them to the pod image (no docker
+# is available inside the OpenShift pod).
+
+[data]
+NAME            = wikidata-truthy
+GET_DATA_URL    = https://dumps.wikimedia.org/wikidatawiki/entities
+GET_DATA_CMD    = curl -Lo latest-truthy.nt.gz ${GET_DATA_URL}/latest-truthy.nt.gz
+DESCRIPTION     = Wikidata truthy dump (wdt: only; no qualifiers/deprecated)
+
+[index]
+INPUT_FILES     = latest-truthy.nt.gz
+CAT_INPUT_FILES = zcat ${INPUT_FILES}
+SETTINGS_JSON   = { "ascii-prefixes-only": false, "num-triples-per-batch": 5000000 }
+# Cap external-sort scratch so the build stays within the shared PVC budget.
+STXXL_MEMORY    = 10G
+
+[server]
+PORT               = 7019
+ACCESS_TOKEN       = wikidata_truthy_token
+# Tune to available pod RAM; truthy is happy in ~26-54G.
+MEMORY_FOR_QUERIES = 30G
+CACHE_MAX_SIZE     = 5G
+TIMEOUT            = 300s
+
+[runtime]
+SYSTEM          = native
+IMAGE           = docker.io/adfreiburg/qlever:latest
+
+[ui]
+UI_CONFIG       = wikidata

@@ -78,15 +78,20 @@ def _normalize_value(val: Any) -> Any:
 
 
 def _binding_to_tuple(binding: dict) -> tuple:
-    """Convert one SPARQL JSON binding row to a comparable tuple."""
-    items = []
-    for var in sorted(binding.keys()):
+    """One SPARQL binding row -> comparable tuple.
+
+    Order cells by VALUE, not variable name, so comparison is invariant to how
+    predicted vs gold name their SELECT variables (?position/?gender vs
+    ?ans_1/?ans_2). str() key keeps it type-safe across mixed int/str cells.
+    """
+    values = []
+    for var in binding.keys():
         cell = binding[var]
-        if isinstance(cell, dict):
-            items.append(_normalize_value(cell.get("value", "")))
-        else:
-            items.append(_normalize_value(cell))
-    return tuple(items)
+        values.append(
+            _normalize_value(cell.get("value", "")) if isinstance(cell, dict)
+            else _normalize_value(cell)
+        )
+    return tuple(sorted(values, key=str))
 
 
 def normalize_results(raw: dict | bool | list | None) -> frozenset | bool | frozenset:
@@ -118,6 +123,62 @@ def answers_equal(pred, gold) -> bool:
     np = normalize_results(pred)
     ng = normalize_results(gold)
     return np == ng
+
+
+def _cardinality(norm) -> int:
+    """Element count for a normalized result (a boolean counts as one element)."""
+    return 1 if isinstance(norm, bool) else len(norm)
+
+
+def answer_prf(pred, gold) -> dict:
+    """Intersection-based precision / recall / F1 for one prediction vs gold.
+
+    Returns a dict with ``precision``, ``recall``, ``f1`` plus the raw counts
+    ``n_pred``, ``n_gold``, ``n_inter`` (so micro-F1 can be recomputed later).
+
+    Semantics mirror ``answers_equal``:
+      - ASK (bool vs bool): F1 collapses to accuracy (1.0 when equal, else 0.0).
+      - SELECT (set vs set): standard set precision/recall/F1.
+      - Type mismatch (bool vs set): scored 0 (no overlap possible).
+      - Execution error / empty prediction: normalizes to an empty set -> F1 0.
+
+    Empty/errored gold is un-scorable and handled by the caller (excluded),
+    so callers should not rely on this for gold with no elements.
+    """
+    np = normalize_results(pred)
+    ng = normalize_results(gold)
+
+    if isinstance(np, bool) and isinstance(ng, bool):
+        match = 1 if np == ng else 0
+        return {
+            "precision": float(match),
+            "recall": float(match),
+            "f1": float(match),
+            "n_pred": 1,
+            "n_gold": 1,
+            "n_inter": match,
+        }
+
+    n_pred = _cardinality(np)
+    n_gold = _cardinality(ng)
+
+    if isinstance(np, bool) != isinstance(ng, bool):
+        # Type mismatch (ASK vs SELECT): no meaningful overlap.
+        n_inter = 0
+    else:
+        n_inter = len(np & ng)
+
+    precision = n_inter / n_pred if n_pred else 0.0
+    recall = n_inter / n_gold if n_gold else 0.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+    return {
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "n_pred": n_pred,
+        "n_gold": n_gold,
+        "n_inter": n_inter,
+    }
 
 
 def is_empty_result(raw) -> bool:

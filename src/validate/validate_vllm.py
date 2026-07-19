@@ -27,7 +27,7 @@ import config
 from src.utils.rag_manager import RAGManager
 from src.utils.model_handlers import get_model_handler
 from src.utils.vllm_lifecycle import stop_vllm_on_exit_if
-from src.utils.wikidata_executor import WikidataExecutor, answers_equal, is_empty_result
+from src.utils.wikidata_executor import WikidataExecutor, answers_equal, answer_prf, is_empty_result
 
 model_handler = get_model_handler(config.MODELS["llm"])
 
@@ -314,6 +314,8 @@ def evaluate_one_question(item, current_case, client, model_name, schema_chunks,
         gold_status, gold_results = executor.execute(expected_sparql)
 
         is_excluded = False
+        # F1 fields default to N/A for excluded rows (kept out of F1 aggregates).
+        prf = None
         if gold_status != "success":
             final_status, is_correct_bool, is_correct_str = (
                 f"Excluded (Gold Exec Error: {gold_status})",
@@ -330,10 +332,15 @@ def evaluate_one_question(item, current_case, client, model_name, schema_chunks,
             is_excluded = True
         elif exec_status == "success" and answers_equal(predicted_results, gold_results):
             final_status, is_correct_bool, is_correct_str = "Match", True, "Yes"
+            prf = answer_prf(predicted_results, gold_results)
         elif exec_status == "success":
             final_status, is_correct_bool, is_correct_str = "Mismatch", False, "No"
+            prf = answer_prf(predicted_results, gold_results)
         else:
+            # Execution error: prediction normalizes to empty -> P/R/F1 all 0,
+            # but we still record it (scored, not excluded) against the gold set.
             final_status, is_correct_bool, is_correct_str = "Execution Error", False, "No"
+            prf = answer_prf(None, gold_results)
 
         return {
             "case": current_case,
@@ -346,6 +353,7 @@ def evaluate_one_question(item, current_case, client, model_name, schema_chunks,
             "is_correct_bool": is_correct_bool,
             "is_correct_str": is_correct_str,
             "is_excluded": is_excluded,
+            "prf": prf,
             "exec_status": exec_status,
             "retrieved_context": context,
         }
@@ -408,6 +416,8 @@ def setup_evaluation_components(rag_components_path, reranker_model_name):
 def load_previous_results(results_csv_path):
     evaluated = set()
     correct, total, excluded = 0, 0, 0
+    # F1 aggregates: macro (per-question average) + micro (pooled counts).
+    agg = {"f1_sum": 0.0, "micro_inter": 0, "micro_pred": 0, "micro_gold": 0}
     if os.path.exists(results_csv_path):
         with open(results_csv_path, "r", encoding="utf-8") as f:
             first = f.readline()
@@ -425,7 +435,22 @@ def load_previous_results(results_csv_path):
                 total += 1
                 if correct_val == "Yes":
                     correct += 1
-    return evaluated, correct, total, excluded
+                _accumulate_f1(agg, row)
+    return evaluated, correct, total, excluded, agg
+
+
+def _accumulate_f1(agg, row):
+    """Fold one scored CSV row's F1 / counts into running aggregates."""
+    agg["f1_sum"] += float(row["F1"])
+    agg["micro_inter"] += int(row["N_Intersection"])
+    agg["micro_pred"] += int(row["N_Pred"])
+    agg["micro_gold"] += int(row["N_Gold"])
+
+
+def _micro_f1(inter, pred, gold):
+    p = inter / pred if pred else 0.0
+    r = inter / gold if gold else 0.0
+    return (2 * p * r / (p + r)) if (p + r) else 0.0
 
 
 def main():
@@ -459,7 +484,7 @@ def _run_evaluation():
     if NUM_EVAL_EXAMPLES is not None:
         validation_data = validation_data[:NUM_EVAL_EXAMPLES]
 
-    evaluated, correct, total, excluded = load_previous_results(results_csv_path)
+    evaluated, correct, total, excluded, f1_agg = load_previous_results(results_csv_path)
     print(f"Evaluating {len(validation_data)} examples (skipping {len(evaluated)} done).")
 
     file_mode = "a" if evaluated else "w"
@@ -486,6 +511,12 @@ def _run_evaluation():
                     "Predicted_SPARQL",
                     "Expected_SPARQL",
                     "Execution_Result",
+                    "F1",
+                    "Precision",
+                    "Recall",
+                    "N_Pred",
+                    "N_Gold",
+                    "N_Intersection",
                 ]
             )
         else:
@@ -532,6 +563,18 @@ def _run_evaluation():
                             )
                         continue
 
+                    prf = result.get("prf")
+                    if prf is None:
+                        f1_cell = prec_cell = rec_cell = "N/A"
+                        np_cell = ng_cell = ni_cell = "N/A"
+                    else:
+                        f1_cell = f"{prf['f1']:.4f}"
+                        prec_cell = f"{prf['precision']:.4f}"
+                        rec_cell = f"{prf['recall']:.4f}"
+                        np_cell = prf["n_pred"]
+                        ng_cell = prf["n_gold"]
+                        ni_cell = prf["n_inter"]
+
                     writer.writerow(
                         [
                             result["case"],
@@ -543,6 +586,12 @@ def _run_evaluation():
                             result["predicted_sparql"],
                             result["expected_sparql"],
                             result["exec_status"],
+                            f1_cell,
+                            prec_cell,
+                            rec_cell,
+                            np_cell,
+                            ng_cell,
+                            ni_cell,
                         ]
                     )
                     csvfile.flush()
@@ -569,9 +618,20 @@ def _run_evaluation():
                     if result["is_correct_bool"]:
                         correct += 1
 
+                    prf = result.get("prf")
+                    if prf is not None:
+                        f1_agg["f1_sum"] += prf["f1"]
+                        f1_agg["micro_inter"] += prf["n_inter"]
+                        f1_agg["micro_pred"] += prf["n_pred"]
+                        f1_agg["micro_gold"] += prf["n_gold"]
+
                     icon = "MATCH" if result["final_status"] == "Match" else result["final_status"]
                     acc = (correct / total) * 100 if total else 0
-                    print(f"{prefix} | {icon} | Acc {correct}/{total} ({acc:.2f}%) | {result['question'][:70]}")
+                    macro_f1 = (f1_agg["f1_sum"] / total * 100) if total else 0
+                    print(
+                        f"{prefix} | {icon} | Acc {correct}/{total} ({acc:.2f}%) "
+                        f"| macroF1 {macro_f1:.2f}% | {result['question'][:70]}"
+                    )
 
             except KeyboardInterrupt:
                 print("\nInterrupted — cancelling pending...")
@@ -579,6 +639,10 @@ def _run_evaluation():
                     f.cancel()
 
         acc = (correct / total) * 100 if total else 0
+        macro_f1 = (f1_agg["f1_sum"] / total * 100) if total else 0
+        micro_f1 = _micro_f1(
+            f1_agg["micro_inter"], f1_agg["micro_pred"], f1_agg["micro_gold"]
+        ) * 100
         print("\n" + "=" * 50)
         print("EVALUATION SUMMARY")
         print("=" * 50)
@@ -586,6 +650,8 @@ def _run_evaluation():
         print(f"Total scored: {total}")
         print(f"Correct: {correct}")
         print(f"Execution Accuracy: {acc:.2f}%  (over scored items)")
+        print(f"Macro-F1: {macro_f1:.2f}%  (mean per-question F1 over scored items)")
+        print(f"Micro-F1: {micro_f1:.2f}%  (pooled over scored items)")
         # Progress line compatible with bird-eval style tooling (label is legacy):
         print(f"Out-of-Domain: {correct}/{total} ({acc:.2f}%)")
         if excluded:

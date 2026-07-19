@@ -16,6 +16,9 @@ def calculate_accuracy(file_path, limit=None):
         return None
 
     correct, total, excluded = 0, 0, 0
+    # F1 aggregates: macro (per-question average) + micro (pooled counts).
+    f1_sum = 0.0
+    micro_inter = micro_pred = micro_gold = 0
     with open(file_path, "r", encoding="utf-8") as f:
         first = f.readline()
         if not first.startswith("# META:"):
@@ -33,9 +36,28 @@ def calculate_accuracy(file_path, limit=None):
             total += 1
             if correct_val == "Yes":
                 correct += 1
+            f1_sum += float(row["F1"])
+            micro_inter += int(row["N_Intersection"])
+            micro_pred += int(row["N_Pred"])
+            micro_gold += int(row["N_Gold"])
 
     acc = (correct / total) * 100 if total else 0
-    return {"correct": correct, "total": total, "acc": acc, "excluded": excluded}
+    macro_f1 = (f1_sum / total * 100) if total else None
+    micro_f1 = _micro_f1(micro_inter, micro_pred, micro_gold) * 100 if total else None
+    return {
+        "correct": correct,
+        "total": total,
+        "acc": acc,
+        "excluded": excluded,
+        "macro_f1": macro_f1,
+        "micro_f1": micro_f1,
+    }
+
+
+def _micro_f1(inter, pred, gold):
+    p = inter / pred if pred else 0.0
+    r = inter / gold if gold else 0.0
+    return (2 * p * r / (p + r)) if (p + r) else 0.0
 
 
 def resolve_file_path(file_path):
@@ -92,6 +114,12 @@ def main():
                 f"({stats['acc']:.2f}%)"
             )
             print(f"Execution Accuracy: {stats['acc']:.2f}%  ({stats['correct']}/{stats['total']})")
+            if stats.get("macro_f1") is not None:
+                print(
+                    f"Macro-F1: {stats['macro_f1']:.2f}%  "
+                    f"(mean per-question F1 over {stats['total']} scored)"
+                )
+                print(f"Micro-F1: {stats['micro_f1']:.2f}%  (pooled over scored items)")
             if stats.get("excluded"):
                 print(f"Excluded (gold empty/error, not scored): {stats['excluded']}")
 

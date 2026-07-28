@@ -1,26 +1,20 @@
 # FinetuneKGQA — LC-QuAD 2.0 SPARQL Fine-tuning
 
-Sibling project to the BIRD NL-to-SQL pipeline. Fine-tunes an LLM to generate **Wikidata SPARQL** for [LC-QuAD 2.0](https://github.com/AskNowQA/LC-QuAD2.0) (~19k train / ~5k test).
+Fine-tunes an LLM to generate Wikidata SPARQL for [LC-QuAD 2.0](https://github.com/AskNowQA/LC-QuAD2.0) (~19k train / ~5k test). Sibling to the BIRD NL-to-SQL pipeline (same Unsloth/vLLM/OpenShift patterns; SQL → SPARQL, SQLite → QLever).
 
-## Pipeline overview
+## Pipeline
 
-1. **Data prep** — download LC-QuAD, parse gold QIDs/PIDs, build property/entity chunks  
-2. **Retrieval** — (Phase 2) embedding + FAISS + reranker over Wikidata chunks  
-3. **LLM fine-tune** — Unsloth LoRA with oracle-injected / retrieved context  
-4. **Eval** — vLLM generation + voting + SPARQL execution accuracy on QLever  
+1. **Data prep** — download LC-QuAD, parse gold QIDs/PIDs, build property/entity chunks
+2. **Retrieval** — (Phase 2) embedding + FAISS + reranker over Wikidata chunks
+3. **LLM fine-tune** — Unsloth LoRA with oracle-injected / retrieved context
+4. **Eval** — vLLM generation + voting + SPARQL execution accuracy on QLever
 
-### Phase 1 (MVP, no embedding)
-
-Gold QIDs/PIDs from `sparql_wikidata` are injected into prompts. Establishes the linking ceiling.
-
-### Phase 2 (realistic retrieval)
-
-Set `BYPASS_EMBEDDING_ONLY = False` in `config.py` after building FAISS indexes (options 5 + 7). Train with hybrid oracle injection; evaluate retrieval-only.
+**Phase 1** injects gold QIDs/PIDs into prompts (linking ceiling, no FAISS).  
+**Phase 2** sets `BYPASS_EMBEDDING_ONLY = False` after building indexes (options 5 + 7); train with hybrid context, evaluate retrieval-only. See [`docs/PHASE1_RUN.md`](docs/PHASE1_RUN.md) and [`docs/PHASE2_RETRIEVAL.md`](docs/PHASE2_RETRIEVAL.md).
 
 ## Environment
 
-Supported path is the Docker/OpenShift image (`Dockerfile`). Do **not** expect
-`pip install -r requirements.txt` alone to run LLM training or vLLM serving:
+Supported path is the Docker/OpenShift image (`Dockerfile`). Do **not** expect `pip install -r requirements.txt` alone to run LLM training or vLLM serving:
 
 | Layer | Where | Notes |
 |-------|--------|--------|
@@ -48,9 +42,9 @@ Phase 1 orchestrator (`--i-approve-gpu` required for reranker/train/eval):
 
 ```bash
 python scripts/run_phase1.py --dry-run
-python scripts/run_phase1.py --up-to chunks --skip-smoke   # download + chunks (no QLever)
+python scripts/run_phase1.py --up-to chunks --skip-smoke
 python scripts/run_phase1.py --up-to train --skip-reranker --i-approve-gpu
-./serve_vllm.sh                                           # start before eval
+./serve_vllm.sh
 python scripts/run_phase1.py --up-to eval --skip-reranker --i-approve-gpu
 ```
 
@@ -62,7 +56,7 @@ Single source of truth: [`config.py`](config.py)
 |-----|------|
 | `MODELS` | LLM, embedding, reranker |
 | `PATHS` | LC-QuAD JSON, chunks, adapters, eval CSV |
-| `USE_ORACLE_LINKS` | Training only — leave `True`. Eval ignores this; use `--oracle` / `--oracle-links` |
+| `USE_ORACLE_LINKS` | Training only — leave `True`. Eval uses `--oracle` / `--oracle-links` |
 | `BYPASS_EMBEDDING_ONLY` | Phase 1 skip FAISS |
 | `SPARQL_EXECUTOR` | `qlever` (primary) / `wdqs` (smoke) |
 | `RAG_PARAMS` | `top_k_properties`, `top_k_entities` |
@@ -82,20 +76,11 @@ Single source of truth: [`config.py`](config.py)
 | 13 / 14 / 17 | Results / errors / cleanup blanks |
 | 20 | Smoke-test SPARQL executor |
 
-## Execution accuracy
-
-Gold and predicted SPARQL are both executed on the **same** endpoint; answer sets are compared (bindings / ASK / COUNT). See [`docs/qlever_setup.md`](docs/qlever_setup.md).
-
 ## OpenShift
 
-Same pattern as the BIRD project: system Python for training/eval, `/app/venv-vllm` for serving, PVC at `/data`.
+System Python for training/eval, `/app/venv-vllm` for serving, PVC at `/data`. QLever runs as a pod sidecar — see [`docs/qlever_setup.md`](docs/qlever_setup.md).
 
 ```bash
 ./sync_to_pod.sh
 ./fetch_eval_from_pod.sh <run_name>
 ```
-
-## Relation to BIRD Finetune
-
-Reused: vLLM lifecycle, Unsloth LoRA training loop, voting/retry eval framework, OpenShift scripts.  
-Replaced: SQL → SPARQL, SQLite → QLever, table chunks → entity/property chunks, embedding path enabled for Phase 2.

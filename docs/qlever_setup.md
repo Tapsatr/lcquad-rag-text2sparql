@@ -1,54 +1,33 @@
 # QLever Wikidata Endpoint Setup
 
-Primary evaluation target for FinetuneKGQA. Live WDQS (`SPARQL_EXECUTOR=wdqs`) is only for smoke tests.
+Primary evaluation target. Live WDQS (`SPARQL_EXECUTOR=wdqs`) is only for smoke tests — rate limits break large voting evals.
 
 ## Why QLever
 
-- Reproducible answer sets (same dump for gold and predicted SPARQL)
-- No public WDQS rate limits during voting/retries
-- Fast enough for thousands of eval queries
+Reproducible answer sets (same dump for gold and predicted SPARQL), no public WDQS rate limits, fast enough for thousands of eval queries.
 
 ## Storage
 
-- Expect **~100–200 GiB** for a usable Wikidata index (plus dump download space during build)
-- This project shares the existing **`bird-model-storage`** PVC (~400 GiB total),
-  mounted at `/data` by the `kgqa` deployment. Budget is **tight**: index +
-  27B base/merged models + HF cache must all coexist. Prefer the **truthy**
-  dump (`latest-truthy`) and sequence the build to stay under budget:
-  download dump -> build index -> delete dump; train -> merge -> delete base cache.
-- Recommended path on the pod: `/data/qlever`
-- **Eval note:** on a truthy-only (or otherwise incomplete) index, some gold
-  queries return empty. `validate_vllm.py` excludes items whose gold errors or
-  returns empty on the endpoint, so those cannot be falsely counted as matches.
+Shared `bird-model-storage` PVC (~400 GiB at `/data`). Budget is tight: index + 27B models + HF cache must coexist. Prefer the **truthy** dump and sequence carefully — see [`PHASE1_RUN.md`](PHASE1_RUN.md#storage-sequencing-order-matters). Recommended path: `/data/qlever`.
 
-## Reference sizes (2025/2026 dumps)
+| Dataset | Compressed dump | QLever index |
+|---------|-----------------|--------------|
+| Wikidata **full** (`latest-all`) | ~153 GB | ~500 GB (does not fit) |
+| Wikidata **truthy** (`latest-truthy`) | ~71 GB | ~185–200 GB (fits, tight) |
 
-| Dataset | Compressed dump | QLever index on disk |
-|---------|-----------------|----------------------|
-| Wikidata **full** (`latest-all`) | ~153 GB | **~500 GB** (does NOT fit the 400 GB PVC) |
-| Wikidata **truthy** (`latest-truthy`) | ~71 GB | **~185–200 GB** (fits, tight) |
-
-Full Wikidata is not viable on the shared 400 GB PVC. **Use truthy.**
+On a truthy-only index some gold queries return empty; `validate_vllm.py` excludes those so they cannot inflate accuracy.
 
 ## QLever endpoint (sidecar)
 
-`scripts/serve_qlever.sh` uses Docker and will **not** run inside the OpenShift
-pod (no docker/DinD). Do **not** try to copy the QLever binaries into the
-training image either: the official QLever image is Ubuntu 24.04 (glibc 2.39,
-`libicu74`, `boost1.83`, ...) and its binaries are not ABI-compatible with the
-Ubuntu 22.04 CUDA base used here.
+`scripts/serve_qlever.sh` needs Docker and will not run inside the OpenShift pod. Do not copy QLever binaries into the training image either (ABI mismatch: QLever image is Ubuntu 24.04, training base is 22.04).
 
-Instead, run the official QLever image as a **second container in the same pod**.
-Containers in a pod share the network namespace, so the training container still
-reaches it at `http://localhost:7019`, and both containers mount the same
-ReadWriteOnce PVC (no cross-node RWO conflict, because it's one pod).
+Run QLever as a **second container in the same pod** instead. Containers share the network namespace (`http://localhost:7019`) and the same RWO PVC.
 
-### 1. Sidecar on the `kgqa` deployment
+### 1. Sidecar
 
-The QLever sidecar is already defined in `openshift/deployment.yaml`. Apply that
-manifest (scale `deploy/nl2sql` to 0 first — shared RWO PVC), then continue.
+Already defined in `openshift/deployment.yaml`. Apply that manifest (scale `deploy/nl2sql` to 0 first — shared RWO PVC).
 
-If you ever need to re-add it under `spec.template.spec.containers`:
+To re-add under `spec.template.spec.containers`:
 
 ```yaml
         - name: qlever
@@ -62,35 +41,32 @@ If you ever need to re-add it under `spec.template.spec.containers`:
               mountPath: /data
 ```
 
-The PVC is already declared as the `isilon-storage` volume; do **not** mount it
-at `/qlever` (that would hide the binaries). `oc apply` and let it roll out.
-### 2. Build the truthy index (do this BEFORE downloading/training the LLM)
+Mount the PVC at `/data`, not `/qlever` (that would hide the binaries).
 
-The sidecar only mounts `/data`, so first stage the Qleverfile onto the shared
-PVC from the training container (which has both `/app` and `/data`):
+### 2. Build the truthy index (before downloading/training the LLM)
+
+Stage the Qleverfile from the training container:
 
 ```bash
-oc rsh deploy/kgqa                   # training container (has /app)
+oc rsh deploy/kgqa
 mkdir -p /data/qlever && cp /app/scripts/Qleverfile.wikidata-truthy /data/qlever/Qleverfile
 exit
 ```
 
-Then build/serve from the QLever sidecar:
+Then build/serve from the sidecar:
 
 ```bash
-oc rsh -c qlever deploy/kgqa         # qlever sidecar
+oc rsh -c qlever deploy/kgqa
 cd /data/qlever
 qlever get-data           # ~71 GB download
-qlever index              # several hours; watch disk with:  watch df -h /data
-rm -f latest-truthy.nt.gz # delete the dump the moment indexing succeeds
-qlever start              # serves on port 7019 (see Qleverfile)
+qlever index              # several hours; watch: df -h /data
+rm -f latest-truthy.nt.gz # delete dump as soon as indexing succeeds
+qlever start              # port 7019
 ```
 
-Keep an eye on `df -h /data` during `qlever index` — the external sort writes
-scratch on top of the growing index, so this is the tightest moment on the PVC.
-On pod restart, just `qlever start` again (no rebuild).
+`qlever index` is the tightest moment on the PVC (external sort scratch + growing index). On pod restart, just `qlever start` again.
 
-### 3. Point the pipeline at it (from the training container)
+### 3. Point the pipeline at it
 
 ```bash
 export SPARQL_EXECUTOR=qlever
@@ -100,13 +76,7 @@ python run_project.py 20   # smoke test
 
 ## Drift neutralization
 
-LC-QuAD 2.0 gold SPARQL was written against ~2018 Wikidata. Do **not** compare against frozen 2018 answer keys. Instead:
-
-1. Execute the **gold** SPARQL on your endpoint → gold answer set  
-2. Execute the **predicted** SPARQL on the same endpoint → predicted answer set  
-3. Compare with set-equality (`src/utils/wikidata_executor.answers_equal`)
-
-This is implemented in `src/validate/validate_vllm.py`.
+LC-QuAD gold SPARQL targets ~2018 Wikidata. Do not compare against frozen 2018 answer keys. Execute gold and predicted SPARQL on the **same** endpoint, then compare answer sets (`wikidata_executor.answers_equal`). Implemented in `validate_vllm.py`.
 
 ## Fallback: live WDQS
 
@@ -115,15 +85,4 @@ export SPARQL_EXECUTOR=wdqs
 python run_project.py 20
 ```
 
-Use sparingly — rate limits will break large voting evals.
-
-## Blazegraph alternative
-
-Blazegraph is supported by some older KGQA stacks but is heavier and less maintained. Prefer QLever unless you already have a Blazegraph Wikidata instance. If you must use Blazegraph, set:
-
-```bash
-export SPARQL_EXECUTOR=qlever   # reuse POST form client
-export QLEVER_ENDPOINT=http://localhost:9999/bigdata/sparql
-```
-
-and verify with option `20`.
+Use sparingly.

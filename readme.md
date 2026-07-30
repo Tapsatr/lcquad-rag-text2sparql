@@ -14,7 +14,7 @@ Fine-tunes an LLM to generate Wikidata SPARQL for [LC-QuAD 2.0](https://github.c
 
 ### T5 SPARQL baseline (optional)
 
-Separate Banerjee et al. (SIGIR 2022) query-building path under [`baselines/t5/`](baselines/t5/) — T5-small/base with sentinel tokenisation of Wikidata prefixes. Does not use Unsloth/vLLM. Menu options **30–32**, or see that README.
+Separate Banerjee et al. (SIGIR 2022) query-building path under [`baselines/t5/`](baselines/t5/) — T5-small/base with sentinel tokenisation of Wikidata prefixes. Does not use Unsloth/vLLM. Menu options **30–32**, or see that README. **Untested** — not run end-to-end yet.
 
 ## Environment
 

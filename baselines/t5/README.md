@@ -3,6 +3,9 @@
 Parallel path next to the main Qwen RAG pipeline. Gold entities/relations are
 assumed given; the model only builds SPARQL (query building).
 
+**Status:** untested — prepare/train/eval have not been run on this
+codebase yet.
+
 Paper: [Modern Baselines for SPARQL Semantic Parsing](https://doi.org/10.1145/3477495.3531841)  
 Code reference: https://github.com/debayan/sigir2022-sparqlbaselines
 

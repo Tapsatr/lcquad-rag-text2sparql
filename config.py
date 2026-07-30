@@ -40,6 +40,10 @@ PATHS = {
     "evaluation_csv_oracle": os.path.join(DATA_DIR, "evaluation_results_oracle.csv"),
     "cached_rag_dataset": os.path.join(DATA_DIR, f"cached_rag_dataset_{llm_basename}"),
     "cached_rag_dataset_test": os.path.join(DATA_DIR, f"cached_rag_dataset_test_{llm_basename}"),
+    # Banerjee-style T5 SPARQL query-building baseline (baselines/t5/)
+    "t5_baseline_data": os.path.join(DATA_DIR, "t5_baseline"),
+    "t5_baseline_model": os.path.join(DATA_DIR, "t5-small-sparql-qb"),
+    "t5_baseline_results": os.path.join(PROJECT_ROOT, "results_t5_baseline"),
 }
 
 # --- Fine-Tuning Parameters ---

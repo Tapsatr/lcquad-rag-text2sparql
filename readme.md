@@ -12,6 +12,10 @@ Fine-tunes an LLM to generate Wikidata SPARQL for [LC-QuAD 2.0](https://github.c
 **Phase 1** injects gold QIDs/PIDs into prompts (linking ceiling, no FAISS).  
 **Phase 2** sets `BYPASS_EMBEDDING_ONLY = False` after building indexes (options 5 + 7); train with hybrid context, evaluate retrieval-only. See [`docs/PHASE1_RUN.md`](docs/PHASE1_RUN.md) and [`docs/PHASE2_RETRIEVAL.md`](docs/PHASE2_RETRIEVAL.md).
 
+### T5 SPARQL baseline (optional)
+
+Separate Banerjee et al. (SIGIR 2022) query-building path under [`baselines/t5/`](baselines/t5/) — T5-small/base with sentinel tokenisation of Wikidata prefixes. Does not use Unsloth/vLLM. Menu options **30–32**, or see that README.
+
 ## Environment
 
 Supported path is the Docker/OpenShift image (`Dockerfile`). Do **not** expect `pip install -r requirements.txt` alone to run LLM training or vLLM serving:

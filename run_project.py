@@ -34,6 +34,11 @@ def show_menu():
     print("\n--- [ INFRA ] ---")
     print(" 20. Smoke-test SPARQL executor")
 
+    print("\n--- [ BASELINE: T5 SPARQL QB (Banerjee et al.) ] ---")
+    print(" 30. Prepare T5 sentinel data (baselines/t5/prepare_data)")
+    print(" 31. Train T5-small/base (baselines/t5/train)")
+    print(" 32. Eval T5 with SPARQL execution (baselines/t5/eval)")
+
     print("\n" + "-" * 50)
     print("  Q. Quit")
     print("=" * 50)
@@ -112,6 +117,21 @@ def _execute_choice_impl(choice_str):
                 "smoke_test_executor.py",
             )
             runpy.run_path(smoke_path, run_name="__main__")
+
+        elif choice_str == "30":
+            print("\n>>> RUNNING: baselines.t5.prepare_data...")
+            from baselines.t5.prepare_data import main as t5_prepare_main
+            t5_prepare_main()
+
+        elif choice_str == "31":
+            print("\n>>> RUNNING: baselines.t5.train...")
+            from baselines.t5.train import main as t5_train_main
+            t5_train_main()
+
+        elif choice_str == "32":
+            print("\n>>> RUNNING: baselines.t5.eval...")
+            from baselines.t5.eval import main as t5_eval_main
+            t5_eval_main()
 
         else:
             print(f"\nInvalid choice: '{choice_str}'.")
